@@ -78,5 +78,5 @@ jobs:
           RUSTC_BOOTSTRAP: "1"
         run: |
           for i in 1 2 3 4 5 6 7 8 9 10; do
-            cargo test --lib long_text_is_handled_in_linear_time -- --exact -Z unstable-options --report-time 2>&1 | grep -aE 'long_text|test result' || true
+            cargo test --lib long_text_is_handled_in_linear_time -- -Z unstable-options --report-time 2>&1 | grep -aE 'long_text|test result' || true
           done
