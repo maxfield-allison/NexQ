@@ -1,7 +1,7 @@
 name: CI
 
 # Experiment only, never for merge: time the Rust unit tests on Windows under
-# three conditions to find out why they run several times slower than on macOS.
+# several build settings to find out why they run several times slower than on macOS.
 on:
   workflow_dispatch:
 
@@ -14,7 +14,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [baseline, defender-off, dev-drive]
+        include:
+          - mode: baseline
+            config: ""
+          - mode: sqlite-o3
+            config: --config profile.dev.package.libsqlite3-sys.opt-level=3
+          - mode: deps-o3
+            config: --config 'profile.dev.package."*".opt-level=3'
+          - mode: test-o1
+            config: --config profile.test.opt-level=1
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
 
@@ -37,40 +48,27 @@ jobs:
         run: node scripts/fetch-onnxruntime.mjs
 
       - name: Build the tests
-        run: cargo test --lib --no-run
+        run: cargo test --lib --no-run ${{ matrix.config }}
         working-directory: src-tauri
 
-      - name: Turn Defender real-time scanning off
-        if: matrix.mode == 'defender-off'
-        shell: pwsh
-        run: |
-          Set-MpPreference -DisableRealtimeMonitoring $true
-          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled | Format-List
-
-      - name: Put TEMP on a Dev Drive
-        if: matrix.mode == 'dev-drive'
-        shell: pwsh
-        run: |
-          $vol = New-VHD -Path C:\nexq-tmp.vhdx -SizeBytes 8GB -Dynamic |
-            Mount-VHD -Passthru |
-            Initialize-Disk -Passthru |
-            New-Partition -AssignDriveLetter -UseMaximumSize |
-            Format-Volume -DevDrive -Confirm:$false -Force
-          $tmp = "$($vol.DriveLetter):\tmp"
-          New-Item -ItemType Directory -Path $tmp | Out-Null
-          "TEMP=$tmp" >> $env:GITHUB_ENV
-          "TMP=$tmp" >> $env:GITHUB_ENV
-          Write-Output "TEMP on $tmp"
-
-      - name: Machine facts
-        shell: pwsh
-        run: |
-          Write-Output "TEMP=$env:TEMP"
-          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors | Format-List
-          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled | Format-List
-
-      - name: Rust tests, timed
+      - name: Rust tests, first run
+        continue-on-error: true
         working-directory: src-tauri
         env:
           NEXQ_REQUIRE_ORT: "1"
-        run: cargo test --lib
+        run: cargo test --lib ${{ matrix.config }}
+
+      - name: Rust tests, second run
+        if: always()
+        continue-on-error: true
+        working-directory: src-tauri
+        env:
+          NEXQ_REQUIRE_ORT: "1"
+        run: cargo test --lib ${{ matrix.config }}
+
+      - name: Rust tests, third run
+        if: always()
+        working-directory: src-tauri
+        env:
+          NEXQ_REQUIRE_ORT: "1"
+        run: cargo test --lib ${{ matrix.config }}
