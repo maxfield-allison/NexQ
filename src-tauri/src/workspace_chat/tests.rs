@@ -243,6 +243,9 @@ impl Rig {
         let db = dir.join("nexq.db");
         {
             let conn = Connection::open(&db).unwrap();
+            // Only this setup connection skips the flush wait; the connections the
+            // tests open afterwards keep SQLite's defaults.
+            conn.execute_batch("PRAGMA synchronous=OFF;").unwrap();
             crate::db::migrations::run(&conn).unwrap();
             crate::db::workspace_migrations::run_steps(&conn, None, crate::db::workspace_migrations::STEPS).unwrap();
         }
