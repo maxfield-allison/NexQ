@@ -1,7 +1,7 @@
 name: CI
 
 # Experiment only, never for merge: time the Rust unit tests on Windows under
-# several build settings to find out why they run several times slower than on macOS.
+# three SQLite flush settings to find out why they run several times slower than on macOS.
 on:
   workflow_dispatch:
 
@@ -16,13 +16,14 @@ jobs:
       matrix:
         include:
           - mode: baseline
-            config: ""
-          - mode: sqlite-o3
-            config: --config profile.dev.package.libsqlite3-sys.opt-level=3
-          - mode: deps-o3
-            config: --config 'profile.dev.package."*".opt-level=3'
-          - mode: test-o1
-            config: --config profile.test.opt-level=1
+            flags: ""
+          - mode: sync-off
+            flags: -DSQLITE_DEFAULT_SYNCHRONOUS=0 -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=0
+          - mode: wal-normal
+            flags: -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=1
+    env:
+      # Read by libsqlite3-sys when it compiles the bundled SQLite.
+      LIBSQLITE3_FLAGS: ${{ matrix.flags }}
     defaults:
       run:
         shell: bash
@@ -48,7 +49,7 @@ jobs:
         run: node scripts/fetch-onnxruntime.mjs
 
       - name: Build the tests
-        run: cargo test --lib --no-run ${{ matrix.config }}
+        run: cargo test --lib --no-run
         working-directory: src-tauri
 
       - name: Rust tests, first run
@@ -56,7 +57,7 @@ jobs:
         working-directory: src-tauri
         env:
           NEXQ_REQUIRE_ORT: "1"
-        run: cargo test --lib ${{ matrix.config }}
+        run: cargo test --lib
 
       - name: Rust tests, second run
         if: always()
@@ -64,11 +65,11 @@ jobs:
         working-directory: src-tauri
         env:
           NEXQ_REQUIRE_ORT: "1"
-        run: cargo test --lib ${{ matrix.config }}
+        run: cargo test --lib
 
       - name: Rust tests, third run
         if: always()
         working-directory: src-tauri
         env:
           NEXQ_REQUIRE_ORT: "1"
-        run: cargo test --lib ${{ matrix.config }}
+        run: cargo test --lib
