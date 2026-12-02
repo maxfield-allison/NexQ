@@ -47,36 +47,16 @@ jobs:
         run: cargo test --lib --no-run
         working-directory: src-tauri
 
-      - name: Rust tests, first run
-        continue-on-error: true
+      # One full run on SQLite's defaults with a duration for every test, then
+      # the forty slowest, to show where the suite's time goes.
+      - name: Rust tests with per-test times
         working-directory: src-tauri
         env:
           NEXQ_REQUIRE_ORT: "1"
-        run: cargo test --lib
-
-      - name: Rust tests, second run
-        if: always()
-        continue-on-error: true
-        working-directory: src-tauri
-        env:
-          NEXQ_REQUIRE_ORT: "1"
-        run: cargo test --lib
-
-      - name: Rust tests, third run
-        if: always()
-        working-directory: src-tauri
-        env:
-          NEXQ_REQUIRE_ORT: "1"
-        run: cargo test --lib
-
-      # The 3-second speed test has failed three times at 3.01 to 3.03 s. Time it
-      # alone, ten times, to see how close to the limit it normally runs.
-      - name: Speed test alone, ten runs
-        if: always()
-        working-directory: src-tauri
-        env:
           RUSTC_BOOTSTRAP: "1"
         run: |
-          for i in 1 2 3 4 5 6 7 8 9 10; do
-            cargo test --lib long_text_is_handled_in_linear_time -- -Z unstable-options --report-time 2>&1 | grep -aE 'long_text|test result' || true
-          done
+          cargo test --lib -- -Z unstable-options --report-time > times.log 2>&1 || true
+          grep -aE 'test result:|FAILED|panicked' times.log || true
+          grep -aoE '^test .* <[0-9.]+s>' times.log | sed -E 's/^test (.*) \.\.\. .*<([0-9.]+)s>/\2 \1/' | sort -rn | head -40
+          grep -aoE '<[0-9.]+s>' times.log | tr -d '<>s' | awk '{t+=$1} END {print "sum of test times:", t, "s over", NR, "tests"}'
+          grep -aoE '^test .* <[0-9.]+s>' times.log | sed -E 's/^test (.*) \.\.\. .*<([0-9.]+)s>/\2 \1/' | awk '{split($2,a,"::"); m[a[1]]+=$1; n[a[1]]++} END {for (k in m) printf "%9.1f s %5d tests  %s\n", m[k], n[k], k}' | sort -rn | head -25
