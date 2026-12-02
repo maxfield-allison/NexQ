@@ -68,3 +68,15 @@ jobs:
         env:
           NEXQ_REQUIRE_ORT: "1"
         run: cargo test --lib
+
+      # The 3-second speed test has failed three times at 3.01 to 3.03 s. Time it
+      # alone, ten times, to see how close to the limit it normally runs.
+      - name: Speed test alone, ten runs
+        if: always()
+        working-directory: src-tauri
+        env:
+          RUSTC_BOOTSTRAP: "1"
+        run: |
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            cargo test --lib long_text_is_handled_in_linear_time -- --exact -Z unstable-options --report-time 2>&1 | grep -aE 'long_text|test result' || true
+          done
