@@ -1130,7 +1130,9 @@ mod generics_and_speed_tests {
             let out = neutralise_text(text);
             assert!(!out.is_empty());
         }
-        assert!(started.elapsed() < std::time::Duration::from_secs(3), "{:?}", started.elapsed());
+        // A quadratic pass would take far longer than this; a tighter limit fails on a
+        // loaded Windows CI runner, where the debug build takes 2 to 3.3 s.
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "{:?}", started.elapsed());
     }
 }
 

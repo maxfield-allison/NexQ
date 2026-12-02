@@ -1,27 +1,35 @@
 name: CI
 
-# Experiment only, never for merge: time the Rust unit tests on Windows under
-# three SQLite flush settings to find out why they run several times slower than on macOS.
 on:
+  pull_request:
+    branches: [main]
+    # Docs and the website don't touch the app. The site is built by deploy-website.yml.
+    paths-ignore:
+      - 'README.md'
+      - '**/*.md'
+      - 'docs/**'
+      - 'website/**'
+  # Also run on main so the README CI badge reflects the default branch.
+  push:
+    branches: [main]
+    # Docs and the website don't touch the app. The site is built by deploy-website.yml.
+    paths-ignore:
+      - 'README.md'
+      - '**/*.md'
+      - 'docs/**'
+      - 'website/**'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  timing:
+  check:
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - mode: rig-pragma
-            flags: ""
-    env:
-      LIBSQLITE3_FLAGS: ${{ matrix.flags }}
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@v7
 
@@ -34,21 +42,123 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
+      # The cached target dir keeps whisper-rs-sys's CMakeCache.txt, which pins
+      # CMAKE_LINKER to the MSVC toolset of the image that built it. When a runner
+      # image update replaces that toolset, CMake reruns against the stale cache and
+      # fails ("Check for working C compiler ... broken", link.exe not found), so a
+      # new toolset gets its own Rust cache.
+      - name: MSVC toolset version
+        id: msvc
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $version = (Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt" -Raw).Trim()
+          if (-not $version) { throw "MSVC toolset version not found under $vs" }
+          Write-Output "MSVC toolset $version"
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          # Bump when ggml/whisper build flags in src-tauri/.cargo/config.toml change —
+          # whisper-rs-sys won't rebuild on env changes, so a stale cache keeps old flags.
+          prefix-key: v1-ggml-portable
+          key: msvc-${{ steps.msvc.outputs.version }}
+
       - name: Install dependencies
         run: npm ci
 
+      # tsc plus the production bundle, so a dependency that breaks the
+      # build (like Tailwind 4's PostCSS change) fails here
       - name: TypeScript check and build
         run: npm run build
+
+      - name: Frontend tests
+        run: npm test
+
+      - name: Cache ONNX Runtime
+        uses: actions/cache@v6
+        with:
+          path: src-tauri/ort
+          key: ort-${{ runner.os }}-${{ hashFiles('scripts/fetch-onnxruntime.mjs') }}
 
       - name: Stage ONNX Runtime
         run: node scripts/fetch-onnxruntime.mjs
 
-      - name: Build the tests
-        run: cargo test --lib --no-run
+      - name: Rust check
+        run: cargo check
         working-directory: src-tauri
 
-      # Three runs with a duration for every test; print the result and the
-      # fifteen slowest of each.
+      - name: Rust tests
+        run: cargo test --lib
+        working-directory: src-tauri
+        env:
+          # A missing ONNX Runtime fails the Silero test instead of skipping it.
+          NEXQ_REQUIRE_ORT: "1"
+
+  check-macos:
+    runs-on: macos-15 # Apple Silicon
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          prefix-key: v1-ggml-portable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Cache ONNX Runtime
+        uses: actions/cache@v6
+        with:
+          path: src-tauri/ort
+          key: ort-${{ runner.os }}-${{ hashFiles('scripts/fetch-onnxruntime.mjs') }}
+
+      - name: Stage ONNX Runtime
+        run: node scripts/fetch-onnxruntime.mjs
+
+      - name: Rust check and tests
+        shell: bash
+        working-directory: src-tauri
+        env:
+          # A missing ONNX Runtime fails the Silero test instead of skipping it.
+          NEXQ_REQUIRE_ORT: "1"
+        run: |
+          source ../scripts/macos-env.sh
+          cargo check
+          cargo test --lib
+
+  # Experiment only, never for merge: three more passes with a duration per test.
+  timing:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/fetch-onnxruntime.mjs
+      - run: cargo test --lib --no-run
+        working-directory: src-tauri
       - name: Rust tests with per-test times, three runs
         working-directory: src-tauri
         env:
@@ -58,6 +168,6 @@ jobs:
           set +o pipefail
           for i in 1 2 3; do
             cargo test --lib -- -Z unstable-options --report-time > times.log 2>&1 || true
-            grep -aE 'test result:|FAILED|panicked' times.log || true
-            grep -aoE '^test .* <[0-9.]+s>' times.log | sed -E 's/^test (.*) \.\.\. .*<([0-9.]+)s>/\2 \1/' | sort -rn | head -15
+            grep -aE 'test result:|FAILED|panicked|long_text_is_handled|appending_segments' times.log || true
+            grep -aoE '^test .* <[0-9.]+s>' times.log | sed -E 's/^test (.*) \.\.\. .*<([0-9.]+)s>/\2 \1/' | sort -rn | head -6
           done
