@@ -47,16 +47,17 @@ jobs:
         run: cargo test --lib --no-run
         working-directory: src-tauri
 
-      # One full run on SQLite's defaults with a duration for every test, then
-      # the forty slowest, to show where the suite's time goes.
-      - name: Rust tests with per-test times
+      # Three runs with a duration for every test; print the result and the
+      # fifteen slowest of each.
+      - name: Rust tests with per-test times, three runs
         working-directory: src-tauri
         env:
           NEXQ_REQUIRE_ORT: "1"
           RUSTC_BOOTSTRAP: "1"
         run: |
-          cargo test --lib -- -Z unstable-options --report-time > times.log 2>&1 || true
-          grep -aE 'test result:|FAILED|panicked' times.log || true
-          grep -aoE '^test .* <[0-9.]+s>' times.log | sed -E 's/^test (.*) \.\.\. .*<([0-9.]+)s>/\2 \1/' | sort -rn | head -40
-          grep -aoE '<[0-9.]+s>' times.log | tr -d '<>s' | awk '{t+=$1} END {print "sum of test times:", t, "s over", NR, "tests"}'
-          grep -aoE '^test .* <[0-9.]+s>' times.log | sed -E 's/^test (.*) \.\.\. .*<([0-9.]+)s>/\2 \1/' | awk '{split($2,a,"::"); m[a[1]]+=$1; n[a[1]]++} END {for (k in m) printf "%9.1f s %5d tests  %s\n", m[k], n[k], k}' | sort -rn | head -25
+          set +o pipefail
+          for i in 1 2 3; do
+            cargo test --lib -- -Z unstable-options --report-time > times.log 2>&1 || true
+            grep -aE 'test result:|FAILED|panicked' times.log || true
+            grep -aoE '^test .* <[0-9.]+s>' times.log | sed -E 's/^test (.*) \.\.\. .*<([0-9.]+)s>/\2 \1/' | sort -rn | head -15
+          done
