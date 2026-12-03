@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS transcript_segments (
 pub fn migrate(conn: &mut Connection) {
     let tx = conn.transaction().unwrap();
     migrate_search(&tx).unwrap();
+    // the version and edit columns the transcript readers use
+    crate::db::transcript_versions::migrate(&tx).unwrap();
     tx.commit().unwrap();
 }
 
@@ -76,8 +78,9 @@ pub fn add_meeting(
     summary: Option<&str>,
     lines: &[(&str, &str, i64)],
 ) {
-    // One commit per meeting instead of one per row: on Windows every commit to a
-    // file database waits for a disk flush. A caller's own transaction is left alone.
+    // One commit per meeting instead of one per row. With SQLite's default settings a
+    // commit to a file database waits for a disk flush, which is slow on Windows.
+    // A caller's own transaction is left alone.
     let tx = conn.is_autocommit().then(|| crate::db::immediate_tx(conn).unwrap());
     conn.execute(
         "INSERT OR REPLACE INTO meetings(id, title, start_time, duration_seconds, summary) VALUES (?1, ?2, ?3, ?4, ?5)",

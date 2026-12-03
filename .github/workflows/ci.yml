@@ -140,34 +140,3 @@ jobs:
           source ../scripts/macos-env.sh
           cargo check
           cargo test --lib
-
-  # Experiment only, never for merge: three more passes with a duration per test.
-  timing:
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-      - run: npm ci
-      - run: npm run build
-      - run: node scripts/fetch-onnxruntime.mjs
-      - run: cargo test --lib --no-run
-        working-directory: src-tauri
-      - name: Rust tests with per-test times, three runs
-        working-directory: src-tauri
-        env:
-          NEXQ_REQUIRE_ORT: "1"
-          RUSTC_BOOTSTRAP: "1"
-        run: |
-          set +o pipefail
-          for i in 1 2 3; do
-            cargo test --lib -- -Z unstable-options --report-time > times.log 2>&1 || true
-            grep -aE 'test result:|FAILED|panicked|long_text_is_handled|appending_segments' times.log || true
-            grep -aoE '^test .* <[0-9.]+s>' times.log | sed -E 's/^test (.*) \.\.\. .*<([0-9.]+)s>/\2 \1/' | sort -rn | head -6
-          done
